@@ -239,4 +239,30 @@ describe('a Local Live call that drops (desktop#1230)', () => {
       act(() => root.unmount())
     })
   })
+
+  it('answers a request from the first of two drops, then ends the call on the goodbye in the second', async () => {
+    await withRecorder(async () => {
+      holds = 1
+      answers = ['take the next exit', 'Goodbye.']
+      const { root } = await mount()
+      await hear({ type: 'open', id: 'live-1' })
+      await bringUp('live-1')
+      await hear({ type: 'close', id: 'live-1', code: 1006, reason: '' })
+      await hear({ type: 'open', id: 'live-2' })
+      // Ready again: Hermes starts transcribing, and the call drops before the words come back.
+      await bringUp('live-2')
+      expect(transcribed).toEqual(['audio/webm'])
+      await hear({ type: 'close', id: 'live-2', code: 1006, reason: '' })
+      await act(async () => release?.('take the next exit'))
+      for (let i = 0; i < 6; i++) await settle()
+      await hear({ type: 'open', id: 'live-3' })
+      await bringUp('live-3')
+      expect(sentTo('live-3')).toContain('take the next exit')
+      await hear(frame({ type: 'response.done' }, 'live-3')) // the setup check's own
+      expect(muted).toBe(false)
+      await hear(frame({ type: 'response.done' }, 'live-3'))
+      expect(muted).toBe(true)
+      act(() => root.unmount())
+    })
+  })
 })
