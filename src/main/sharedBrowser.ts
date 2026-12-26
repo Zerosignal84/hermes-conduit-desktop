@@ -44,6 +44,7 @@ import { botCloses, closedAddresses, drivenTabId, openTabs, sameAddress, tabBene
 import { hasOwnMenu, pageMenuTemplate } from './editMenu'
 import { firefoxHeaders, GoogleSignInPages, googleSignInUserAgent, nameAfterLoad, plainUserAgent } from './browserSignInRules'
 import { CertificateTrust, untrustedPage, type UntrustedPage } from './certificateTrust'
+import { windowLives } from './windowLives'
 import { browserGoes, errorPage, namesThisComputer } from './hostPageRules'
 import { openedPageServed, serveOpenedPages } from './pages'
 import { realInput, type HandsPage, type HandsReload } from './sharedBrowserHands'
@@ -53,6 +54,12 @@ import { Traffic } from './sharedBrowserTraffic'
 import { markLabel, marksFrom, marksScript, type MarkCommand, type PageMark } from './sharedBrowserMarks'
 
 const isMac = process.platform === 'darwin'
+
+/**
+ * The world the bot's hands run their scripts in, apart from the page's own (0) and the preload's (999): they see
+ * the same page, and nothing the page's scripts changed in theirs. The page can't read what the hands keep there.
+ */
+const HANDS_WORLD = 1000
 
 /** The session a bot's browser keeps: its sign-ins, apart from the app's and every other bot's. */
 export function browserPartition(key: string): string {
@@ -605,7 +612,8 @@ export class SharedBrowser {
     const document = tab.document
     const loadsAtOpen = tab.loads ?? 0
     const page: HandsPage = {
-      run: code => contents.executeJavaScript(code, false),
+      // Out of the page's reach: a page that replaced JSON.stringify or a DOM method could otherwise answer the guard's question for the hands.
+      run: code => contents.executeJavaScriptInIsolatedWorld(HANDS_WORLD, [{ code }], false),
       send: event => {
         // Where the page is on the screen, so the pointer's events say where they are as a real mouse's do.
         let origin: { x: number; y: number } | null = null
@@ -1800,7 +1808,7 @@ export function pageBounds(
 }
 
 function windowOf(contentsId: number): BrowserWindow | null {
-  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed() && window.webContents.id === contentsId) return window
+  for (const window of BrowserWindow.getAllWindows()) if (windowLives(window) && window.webContents.id === contentsId) return window
   return null
 }
 

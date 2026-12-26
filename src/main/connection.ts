@@ -24,6 +24,7 @@ import type { UserDeviceAnswer, UserDeviceDeclaration } from '../vendor/hermes-s
 import { reconnectBackoffDelayMs, isStableOpen } from '../vendor/hermes-shared/reconnect-backoff'
 import { PLUGIN_OFF, PluginOff } from './pluginOff'
 import { ReplayCursors, REPLAY_TIMEOUT_MS } from './replayCursors'
+import { withdrawnFromQueue } from './withdrawnMessages'
 import {
   AuthError,
   CONDUIT_HEADERS,
@@ -429,14 +430,17 @@ export class Connection {
   }
 
   /** What a call tells of a chat: its profile, the server requests still open, and the authority's prompts. */
-  private noteChat(params: Record<string, unknown>, result: unknown, askedAt: number): void {
+  private noteChat(method: string, params: Record<string, unknown>, result: unknown, askedAt: number): void {
     const row = result && typeof result === 'object' && !Array.isArray(result) ? (result as Record<string, unknown>) : null
     const ids = new Set(
       [params.session_id, row?.session_id, row?.stored_session_id].filter((id): id is string => typeof id === 'string' && id !== '')
     )
     if (typeof params.profile === 'string' && params.profile) for (const id of ids) this.noteProfile(id, params.profile)
     if (!row) return
-    let changed = this.reconcileOpenRequests(row, ids, askedAt)
+    // A standalone dashboard's Hermes (no session authority) leaves the list out of a resume when nothing is open, and has
+    // since it first sent these requests (upstream `_live_session_payload`), so there a resume without one says none is.
+    const open = row.open_requests ?? (method === 'session.resume' && this.status.sessionAuthority === false ? [] : undefined)
+    let changed = this.reconcileOpenRequests(open, ids, askedAt)
     if (Array.isArray(row.prompts) && this.status.sessionAuthority) {
       const sessionId = typeof row.session_id === 'string' && row.session_id ? row.session_id : typeof params.session_id === 'string' ? params.session_id : ''
       // A prompt that arrived while the snapshot was on its way is newer than the snapshot: it stays until the next one.
@@ -453,13 +457,13 @@ export class Connection {
 
   /**
    * Server requests a chat's snapshot no longer lists are no longer waiting: another viewer answered them, or their turn
-   * ended. Only a snapshot that carries `open_requests` says anything; an older gateway leaves it out, and its kept cards
-   * stay as they were. A request that arrived while the snapshot was on its way is newer than it, so it stays.
+   * ended. Without a list (`listed`) nothing is known and the kept cards stay as they were. A request that arrived while
+   * the snapshot was on its way is newer than it, so it stays.
    */
-  private reconcileOpenRequests(row: Record<string, unknown>, sessionIds: ReadonlySet<string>, askedAt: number): boolean {
-    if (!Array.isArray(row.open_requests)) return false
+  private reconcileOpenRequests(listed: unknown, sessionIds: ReadonlySet<string>, askedAt: number): boolean {
+    if (!Array.isArray(listed)) return false
     const open = new Set(
-      row.open_requests.map(entry => (entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined)).filter((id): id is string => typeof id === 'string')
+      listed.map(entry => (entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined)).filter((id): id is string => typeof id === 'string')
     )
     let changed = false
     for (const [id, waiting] of [...this.pending]) {
@@ -467,6 +471,24 @@ export class Connection {
       changed = this.pending.delete(id) || changed
     }
     return changed
+  }
+
+  /**
+   * A standalone dashboard's Hermes tells no other client when one answers a request (NousResearch/hermes-agent#136709),
+   * so its card would stay counted until the chat is opened again. The tool that asked ends, or its turn does, once it's
+   * answered: only then, and only for a chat with a card kept here, Hermes is asked which requests are still open
+   * (`session.events.since`, which always lists them). A failed read changes nothing.
+   */
+  private recheckRequests(client: JsonRpcGatewayClient, sessionId: string, seq: number | undefined): void {
+    if (![...this.pending.values()].some(w => !w.prompt && w.entry.sessionId === sessionId)) return
+    const askedAt = Date.now()
+    void client.request<{ open_requests?: unknown } | null>('session.events.since', { session_id: sessionId, last_seen: seq ?? Number.MAX_SAFE_INTEGER }, REPLAY_TIMEOUT_MS).then(
+      result => {
+        if (this.client !== client) return
+        if (this.reconcileOpenRequests(result?.open_requests, new Set([sessionId]), askedAt)) this.deps.onRequests?.(this.requests())
+      },
+      () => undefined
+    )
   }
 
   dropRequest(id: string): void {
@@ -961,7 +983,7 @@ export class Connection {
       throw error
     }
     if (method === 'session.resume') this.noteResumed(client, sent, result, authority)
-    this.noteChat(sent, result, askedAt)
+    this.noteChat(method, sent, result, askedAt)
     return result
   }
 
@@ -1056,7 +1078,7 @@ export class Connection {
     }
     const once = async () => {
       const response = await this.request(method, path, body, deadline, 'application/json', undefined, dispatch)
-      eligible = sends === 1 && response.ok && !response.redirected
+      eligible = sends === 1 && response.ok
       return { response, text: await response.text() }
     }
     const { response, text } = await once().catch(async error => {
@@ -1206,7 +1228,6 @@ export class Connection {
       if (body !== undefined) headers['Content-Type'] = 'application/json'
       if (raw?.body) headers['Content-Type'] = 'application/octet-stream'
       const cookies = saved.cookies
-      if (saved.method === 'password' && cookies && typeof body !== 'function') headers.Cookie = cookieHeader(cookies)
       if (saved.method === 'oidc') headers.Authorization = `Bearer ${await this.oidcAccess(saved)}`
       if (saved.method === 'token' && saved.token) headers[SESSION_TOKEN_HEADER] = saved.token
       if (saved.method === 'open') {
@@ -1214,13 +1235,14 @@ export class Connection {
         headers[SESSION_TOKEN_HEADER] = this.openToken
       }
       if (typeof body === 'function') return this.voicePost(saved, path, headers, signal, body)
-      const response = await (dispatch ?? this.fetchFor(saved))(endpoint(saved.url, path), {
-        method,
-        headers,
-        redirect: saved.method === 'oidc' ? 'manual' : 'follow',
-        body: raw?.body ?? (body === undefined ? undefined : JSON.stringify(body)),
-        signal
-      })
+      const fetchImpl = dispatch ?? this.fetchFor(saved)
+      const url = endpoint(saved.url, path)
+      const init: RequestInit = { method, headers, body: raw?.body ?? (body === undefined ? undefined : JSON.stringify(body)), signal }
+      // Redirects are followed on the dashboard's own origin only: fetch would take the session token and a proxy's
+      // headers along to wherever one points (it drops only Authorization and cookies). A native sign-in's never are.
+      const response = saved.method === 'oidc'
+        ? await fetchImpl(url, { ...init, redirect: 'manual' })
+        : (await fetchKeepingCookies(fetchImpl, url, init, (saved.method === 'password' && cookies) || {}, { send: (impl, at, hop) => impl(at, hop) })).response
       // Hermes rotates an expired session on an ordinary success, including a retry.
       // Don't adopt a redirect target's cookies or roll back a concurrent renewal.
       if (saved.method === 'password' && response.ok && response.headers.has('set-cookie') &&
@@ -1454,6 +1476,9 @@ export class Connection {
           if (this.saved) this.deps.deviceCancel?.(this.saved.url, id)
         }
       }
+      if (this.status.sessionAuthority === false && event.session_id && (event.type === 'tool.complete' || event.type === 'message.complete')) {
+        this.recheckRequests(client, event.session_id, event.seq)
+      }
       // The session authority's approvals and questions: events to every viewer of the chat, no server request.
       if (event.type === 'approval.request' || event.type === 'clarify.request') {
         if (this.notePrompt(event.session_id, event.payload, event.type === 'approval.request' ? 'approval' : 'clarify')) this.deps.onRequests?.(this.requests())
@@ -1463,6 +1488,8 @@ export class Connection {
         if (typeof id === 'string' && this.pending.get(id)?.prompt) this.dropRequest(id)
       }
       if (this.status.sessionAuthority && event.session_id && typeof event.seq === 'number') this.cursors.advance(this.saved?.url ?? '', event.session_id, event.seq)
+      // Not a turn's end, whatever listens for one: the queue's own rows come with `session.info`.
+      if (withdrawnFromQueue(event)) return
       const admission = (event as { admission_id?: unknown }).admission_id
       this.deps.onEvent({
         type: event.type,

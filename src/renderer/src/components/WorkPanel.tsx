@@ -12,11 +12,13 @@ import {
   questionHeadline,
   doing,
   doneCount,
+  isActive,
   handOverCaption,
   manageTitle,
   needsYou,
   workMenuItems,
   workTone,
+  capacityText,
   parseWork,
   sections,
   shownTitle,
@@ -32,6 +34,7 @@ import {
 } from '../state/work'
 import { CoordinationList } from './CoordinationList'
 import { Markdown } from './Markdown'
+import { HeldButton } from './HeldButton'
 import { Icon } from './icons'
 import { timeLabel } from '../state/chats'
 import { answeredAsking } from '../state/lockAnswer'
@@ -41,6 +44,7 @@ import { useScrollReach } from '../state/scrollReach'
 import type { WaitingRow } from '../state/needsYou'
 import { useListMotion } from '../state/listMotion'
 import { Orb } from './Orb'
+import { HelperModelTip } from './Tips'
 import { $petsShown, usePet, useStore } from '../state/pets'
 import { PetSprite } from './PetSprite'
 import { Unfold } from './Unfold'
@@ -59,6 +63,10 @@ interface Props {
   /** Reads a row's chat ahead as the pointer or focus reaches it, so opening it draws it at once (desktop#612). */
   onReadAhead?: (item: WorkItem) => void
   onClose: () => void
+  /** The dashboard the work is on. */
+  host?: string | null
+  /** Opens the bot's helper model list; left out where Edit Bot can't open (a chat's own window), which shows no tip on it. */
+  onChooseHelper?: () => void
   /** The side panel's tabs, atop it. */
   tabs?: ReactNode
   /** The chat the panel sits beside, so a dismissed question's kept card leaves the chat that asked and no other. */
@@ -254,13 +262,13 @@ function WorkCard({
           {!item.approval.approvable ? <div className="meta">{t('This card can’t show all of it. Approve it in its chat, or deny it here.')}</div> : null}
           <div className="pset-actions">
             {item.approval.approvable ? (
-              <button className="primary" disabled={busy} onClick={() => void act('approve', { request_id: item.approval!.requestId })}>
+              <HeldButton className="primary" held={busy} aria-label={`${t('Approve')}, ${item.ref} ${shownTitle(item)}`} onClick={() => void act('approve', { request_id: item.approval!.requestId })}>
                 {t('Approve')}
-              </button>
+              </HeldButton>
             ) : null}
-            <button className="secondary" disabled={busy} onClick={() => void act('deny', { request_id: item.approval!.requestId })}>
+            <HeldButton className="secondary" held={busy} aria-label={`${t('Deny')}, ${item.ref} ${shownTitle(item)}`} onClick={() => void act('deny', { request_id: item.approval!.requestId })}>
               {t('Deny')}
-            </button>
+            </HeldButton>
           </div>
         </div>
       ) : null}
@@ -308,16 +316,16 @@ function WorkCard({
                 onChange={e => setReply(e.target.value)}
                 placeholder={done === 'sent' ? t('Sent') : t('Reply to {ref}…', { ref: item.ref })}
                 aria-label={t('Reply to {ref}…', { ref: item.ref })}
-                disabled={busy}
+                readOnly={busy}
               />
-              <button
+              <HeldButton
                 type="submit"
                 className={`round send${done === 'sent' && !reply ? ' sent' : ''}`}
                 aria-label={t('Send to {ref}', { ref: item.ref })}
-                disabled={busy || !reply.trim()}
+                held={busy || !reply.trim()}
               >
                 <Icon name={done === 'sent' && !reply ? 'check' : 'send'} />
-              </button>
+              </HeldButton>
             </form>
           ) : null}
           <div className="work-buttons">
@@ -330,16 +338,16 @@ function WorkCard({
             {item.actions
               .filter(action => action !== 'send')
               .map(action => (
-                <button key={action} className="secondary" disabled={busy} onClick={() => void act(action)}>
+                <HeldButton key={action} className="secondary" held={busy} onClick={() => void act(action)}>
                   {actionTitle(action)}
-                </button>
+                </HeldButton>
               ))}
             {rowManage.length ? (
               <span className="work-manage">
                 {rowManage.map(manage => (
-                  <button key={manage} className="ghost" disabled={busy} onClick={() => void act(manage)}>
+                  <HeldButton key={manage} className="ghost" held={busy} onClick={() => void act(manage)}>
                     {manageTitle(manage, botName)}
-                  </button>
+                  </HeldButton>
                 ))}
               </span>
             ) : null}
@@ -347,9 +355,9 @@ function WorkCard({
           {handOver ? (
             // Its own row, saying who is kept out and what that means (Eric 2026-11-21: "Leave Alone" was vague).
             <div className="work-hand-over">
-              <button className="secondary" disabled={busy} onClick={() => void act(handOver)}>
+              <HeldButton className="secondary" held={busy} onClick={() => void act(handOver)}>
                 {manageTitle(handOver, botName)}
-              </button>
+              </HeldButton>
               <span className="meta">{handOverCaption(handOver, botName)}</span>
             </div>
           ) : null}
@@ -359,10 +367,10 @@ function WorkCard({
         {done === 'sent' ? t('Sent') : done === 'copied' ? t('Copied') : ''}
       </span>
       {file ? (
-        <button className="secondary work-file" disabled={busy} onClick={() => void act(file)}>
+        <HeldButton className="secondary work-file" held={busy} onClick={() => void act(file)}>
           <Icon name={file === 'resolve' ? 'check' : 'undo'} />
           {manageTitle(file, botName)}
-        </button>
+        </HeldButton>
       ) : null}
       {problem ? <div className="error-text" role="alert">{problem}</div> : null}
     </div>
@@ -401,6 +409,26 @@ export function QuestionCard({
   const [words, setWords] = useState('')
   const showWords = ownWords && (wordsOpen || buttons.length === 0)
 
+  // Answered, the card goes with the keyboard on it: on to the next question or card beside it, else the chat's message box.
+  const card = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const here = card.current
+    return () => {
+      const doc = here?.ownerDocument
+      if (!here || !doc || !here.contains(doc.activeElement)) return
+      const beside = [...(here.closest('.work-panel')?.querySelectorAll<HTMLElement>('.work-card') ?? [])]
+      const at = beside.indexOf(here)
+      const others = [...beside.slice(at + 1), ...beside.slice(0, at).reverse()]
+      const composer = inChat ? here.closest('main, .beside-chat')?.querySelector<HTMLElement>('.composer-wrap textarea') : null
+      // After the card has left the page; a draft or another card the user went to meanwhile keeps the keyboard.
+      setTimeout(() => {
+        if (doc.activeElement && doc.activeElement !== doc.body) return
+        const next = others.find(other => other.isConnected)?.querySelector<HTMLElement>('button')
+        ;(next ?? (composer?.isConnected ? composer : null))?.focus({ preventScroll: true })
+      }, 0)
+    }
+  }, [])
+
   const answer = async (given: QuestionAnswer) => {
     const { action, body } = answerRequest(given)
     setBusy(true)
@@ -418,7 +446,7 @@ export function QuestionCard({
   }
 
   return (
-    <div className="work-card tone-needs work-question" data-motion-key={`question:${question.id}`}>
+    <div ref={card} className="work-card tone-needs work-question" data-motion-key={`question:${question.id}`}>
       <div className="work-question-top">
         <span className="work-question-head">{questionHeadline(question)}</span>
         {question.at ? <span className="meta row-time">{timeLabel(question.at)}</span> : null}
@@ -435,20 +463,20 @@ export function QuestionCard({
       ) : buttons.length ? (
         <div className="pset-actions work-question-answers">
           {buttons.map((button, index) => (
-            <button
+            <HeldButton
               key={index}
               className={button.recommended || button.answer.kind === 'approve' ? 'primary' : 'secondary'}
               title={button.recommended ? t('Recommended') : undefined}
-              disabled={busy}
+              held={busy}
               onClick={() => void answer(button.answer)}
             >
               {button.label}
-            </button>
+            </HeldButton>
           ))}
           {ownWords && !showWords ? (
-            <button className="secondary" title={t('Answer in your own words')} disabled={busy} onClick={() => setWordsOpen(true)}>
+            <HeldButton className="secondary" title={t('Answer in your own words')} held={busy} onClick={() => setWordsOpen(true)}>
               {t('Other…')}
-            </button>
+            </HeldButton>
           ) : null}
         </div>
       ) : null}
@@ -467,24 +495,24 @@ export function QuestionCard({
             aria-label={t('Your answer…')}
             // Opened with Other…: the field takes the keyboard; one shown at once leaves it where it is.
             autoFocus={wordsOpen}
-            disabled={busy}
+            readOnly={busy}
           />
-          <button type="submit" className="round send" aria-label={t('Send your answer')} disabled={busy || !words.trim()}>
+          <HeldButton type="submit" className="round send" aria-label={t('Send your answer')} held={busy || !words.trim()}>
             <Icon name="send" />
-          </button>
+          </HeldButton>
         </form>
       ) : null}
       {canDismiss(question) ? (
-        <button
+        <HeldButton
           className="link work-question-dismiss"
           title={t('Takes it off your list without answering')}
-          disabled={busy}
+          held={busy}
           onClick={() => void answer({ kind: 'dismiss' })}
         >
           {t('Dismiss question')}
-        </button>
+        </HeldButton>
       ) : null}
-      {problem ? <div className="error-text">{problem}</div> : null}
+      {problem ? <div className="error-text" role="alert">{problem}</div> : null}
     </div>
   )
 }
@@ -527,7 +555,7 @@ export function AskedQuestionBar({
  * Resolved list. Each card shows where its workstream is, and takes the
  * user's own actions, which skip the Bot Chat's model.
  */
-export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload, onAnswered, onOpenChat, onReadAhead, onClose, tabs, openChat }: Props) {
+export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload, onAnswered, onOpenChat, onReadAhead, onClose, host, onChooseHelper, tabs, openChat }: Props) {
   const [allRecent, setAllRecent] = useState(false)
   const [resolved, setResolved] = useState<WorkItem[] | null>(null)
   const [resolvedError, setResolvedError] = useState<string | null>(null)
@@ -582,6 +610,9 @@ export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload,
     }
   }
 
+  /** The list on screen when the user last acted: how many are free is the next one's to say, whatever came of it. */
+  const [actedOn, setActedOn] = useState<WorkSnapshot | null>(null)
+
   const changed = () => {
     onReload()
     if (resolved) void showResolved()
@@ -631,6 +662,7 @@ export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload,
   const act = async (ref: string, action: WorkCardAction, body: Record<string, unknown> = {}): Promise<boolean> => {
     if (busyRefs.current.has(ref)) return false
     busyRefs.current.add(ref)
+    setActedOn(snapshot)
     setBusyByRef(current => ({ ...current, [ref]: true }))
     clearProblem(ref)
     // What the card looked like when it was asked: a refusal is about that state.
@@ -793,6 +825,11 @@ export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload,
               <span className="work-chip tone-working">
                 {t('Working')} <strong>{snapshot.working}</strong>
               </span>
+              {snapshot.waiting !== null ? (
+                <span className="work-chip">
+                  {t('Waiting')} <strong>{snapshot.waiting}</strong>
+                </span>
+              ) : null}
               <span className="work-chip tone-ready">
                 {t('Ready')} <strong>{snapshot.ready}</strong>
               </span>
@@ -802,7 +839,23 @@ export function WorkPanel({ profile, hidden, botName, snapshot, error, onReload,
                   {t('Background')} <strong>{snapshot.background}</strong>
                 </span>
               ) : null}
+              {snapshot.capacity && snapshot.policy !== 'off' && !error && snapshot !== actedOn ? (
+                // How many more it could start, by the count it starts one by; not off a list a failed read left up, nor one from before a tap.
+                <span className="work-chip work-free" title={t('One waiting on its own background job counts too, since it carries on by itself.')}>
+                  {capacityText(snapshot.capacity)}
+                </span>
+              ) : null}
             </div>
+            {onChooseHelper ? (
+              <HelperModelTip
+                key={`${host ?? ''}\n${profile ?? 'default'}`}
+                profile={profile}
+                botName={botName}
+                // Nor on the earlier list a failed read left up.
+                openWork={hidden || error ? 0 : snapshot.items.filter(item => item.kind === 'workstream' && !item.fromCall && isActive(item)).length}
+                onChoose={onChooseHelper}
+              />
+            ) : null}
             {!snapshot.items.length && !snapshot.questions.length && !snapshot.background ? (
               // Processes still running with no workstream (a Bot Chat can start one itself) aren't "No work yet".
               <p className="meta">

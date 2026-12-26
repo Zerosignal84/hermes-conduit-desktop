@@ -203,6 +203,13 @@ export function keptManagedWorkWritable(method: string, path: string, body: unkn
   return Object.keys(body).length === 1 && (body as Record<string, unknown>).managed_work_host === 'on'
 }
 
+/** Only a bot's Live calls switch for guests, turned on or off while sharing it. */
+export function keptGuestLiveWritable(method: string, path: string, body: unknown): boolean {
+  if (method !== 'POST' || path !== '/api/plugins/conduit_push/guests/live' || !body || typeof body !== 'object' || Array.isArray(body)) return false
+  const row = body as Record<string, unknown>
+  return Object.keys(row).length === 2 && typeof row.enabled === 'boolean' && typeof row.bot === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(row.bot)
+}
+
 /**
  * Whether a window's request pinned to `asked` (a host's URL) may go through the connection that now serves
  * `through`: one that names no host goes wherever the window's requests go, one that names a host goes only there.
@@ -335,6 +342,7 @@ export class KeptHosts {
       !keptProfileDeleteWritable(method, path, body) &&
       !keptGuestInviteWritable(method, path, body) &&
       !keptGuestSetupWritable(method, path, body) &&
+      !keptGuestLiveWritable(method, path, body) &&
       !keptManagedWorkWritable(method, path, body)
     )
       throw new Error('Only reads can go to another dashboard.')

@@ -82,6 +82,8 @@ interface Props {
   project?: { label: string; open: boolean; onPick: (chip: DOMRect) => void }
   /** The chat's own sends take a busy mode for one message (Steer, Queue, Interrupt): holding Send, right-click, or ArrowUp on it offers them while a turn runs. Rooms and Quick ask leave it off. */
   chooseBusyMode?: boolean
+  /** This Hermes lets a message with files stop the reply (the Webapp's session authority), so those choices stay with files: Queue and Interrupt. */
+  filesInterrupt?: boolean
   /** Sends the message. A promise of false means it didn't go: its words, files and reply come back to the draft. */
   onSend: (text: string, attachments: StagedAttachment[], extras?: SendExtras) => void | Promise<boolean | string | void>
   onStop: () => void
@@ -188,6 +190,7 @@ export function Composer({
   running,
   disabled,
   chooseBusyMode,
+  filesInterrupt,
   model,
   cwd,
   project,
@@ -669,6 +672,8 @@ export function Composer({
   const tagging = choices.length && !picked && text !== dismissed ? mentionQueryAt(text, Math.min(caret, text.length)) : null
   const tagged = tagging ? filterMentionChoices(choices, tagging.query).slice(0, 8) : []
   const pickedTag = tagged[Math.min(highlight, tagged.length - 1)]
+  /** Which choice the open list's keys are on, or -1 with no list. */
+  const choiceAt = picked ? suggestions.indexOf(picked) : pickedTag ? tagged.indexOf(pickedTag) : -1
   const [mentionMenu, setMentionMenu] = useState(false)
   useEffect(() => {
     if (!mentionMenu) return
@@ -878,9 +883,12 @@ export function Composer({
   // Send waits while a dictation runs, until its words are in the draft to read over (Eric, 2026-10-26).
   const dictating = recorder.recording || transcribing
   const canSend = !disabled && hasContent && staging === 0 && !dictating
-  // Offered only where a mode means something: a chat's turn is running, the message can go, it has no files (Steer and
-  // Interrupt ignore them) and is not a slash command (its send drops the mode).
-  const busyOffered = !!chooseBusyMode && running && canSend && attachments.length === 0 && !looksLikeSlashCommand(text)
+  // Offered only where a mode means something: a chat's turn is running, the message can go, its files (if any) can stop
+  // the reply, and it is not a slash command (its send drops the mode; with files it goes as a message). A reply takes
+  // no files, so those never steer.
+  const hasFiles = attachments.length > 0
+  const busyOffered = !!chooseBusyMode && running && canSend && (hasFiles ? !!filesInterrupt : !looksLikeSlashCommand(text))
+  const busyModes: readonly BusyMode[] = hasFiles ? ['queue', 'interrupt'] : ['steer', 'queue', 'interrupt']
   busyOfferedRef.current = busyOffered
   // No longer offered, or another chat's draft: a hold under way, an open menu and a held-open mark all end.
   useEffect(() => {
@@ -1490,11 +1498,13 @@ export function Composer({
           <FileViewer file={{ staged: viewing }} name={displayName(viewing.name)} onClose={closeViewer} />
         ) : null}
         {picked ? (
-          <div className="slash-suggestions" role="listbox" aria-label={t('Slash commands')}>
+          <div className="slash-suggestions" id={`${fieldId}-list`} role="listbox" aria-label={t('Slash commands')}>
             {suggestions.map((command, i) => (
               <button
                 key={command.name}
+                id={`${fieldId}-choice-${i}`}
                 role="option"
+                tabIndex={-1}
                 aria-selected={command === picked}
                 className={command === picked ? 'active' : undefined}
                 onMouseDown={e => e.preventDefault()}
@@ -1508,11 +1518,13 @@ export function Composer({
           </div>
         ) : null}
         {pickedTag ? (
-          <div className="slash-suggestions mention-suggestions" role="listbox" aria-label={mentions ? t('Members') : t('Mention a Bot')}>
+          <div className="slash-suggestions mention-suggestions" id={`${fieldId}-list`} role="listbox" aria-label={mentions ? t('Members') : t('Mention a Bot')}>
             {tagged.map((choice, i) => (
               <button
                 key={`${choice.tag}-${i}`}
+                id={`${fieldId}-choice-${i}`}
                 role="option"
+                tabIndex={-1}
                 aria-selected={choice === pickedTag}
                 className={choice === pickedTag ? 'active' : undefined}
                 onMouseDown={e => e.preventDefault()}
@@ -1708,6 +1720,10 @@ export function Composer({
           rows={1}
           value={text}
           placeholder={placeholder}
+          // The suggestions' keys stay in the field, so it names the choice they're on: a screen reader says it.
+          aria-autocomplete="list"
+          aria-controls={choiceAt < 0 ? undefined : `${fieldId}-list`}
+          aria-activedescendant={choiceAt < 0 ? undefined : `${fieldId}-choice-${choiceAt}`}
           onChange={e => {
             setText(e.target.value)
             setCaret(e.target.selectionStart)
@@ -1952,7 +1968,7 @@ export function Composer({
                 ref={sendButton}
                 className="send"
                 aria-label={t('Send')}
-                title={busyOffered ? t('Send. Hold to steer, queue or interrupt') : t('Send')}
+                title={!busyOffered ? t('Send') : hasFiles ? t('Send. Hold to queue or interrupt') : t('Send. Hold to steer, queue or interrupt')}
                 aria-haspopup={busyOffered ? 'menu' : undefined}
                 aria-expanded={busyOffered ? busyMenu : undefined}
                 data-tip-keys={sendKeys(onMac(), enterSends).join(' ')}
@@ -2023,7 +2039,7 @@ export function Composer({
                     items[to % items.length]?.focus()
                   }}
                 >
-                  {(['steer', 'queue', 'interrupt'] as const).map(mode => (
+                  {busyModes.map(mode => (
                     <button
                       key={mode}
                       role="menuitem"
