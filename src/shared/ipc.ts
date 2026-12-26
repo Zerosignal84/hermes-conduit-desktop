@@ -334,7 +334,7 @@ export interface VoiceControlApi {
   stopScroll(): void
   /** Quick Ask opens without taking the keyboard, and sends it. */
   send(words: QuickAskWords): Promise<boolean>
-  onPress(listener: (now: { calling: boolean; reader: boolean; key: string | null }) => void): () => void
+  onPress(listener: (now: { calling: boolean; reader: boolean }) => void): () => void
   onCancel(listener: () => void): () => void
   onYes(listener: () => void): () => void
 }
@@ -412,7 +412,8 @@ export interface ConduitApi {
     /** `command`: listens past pauses until `finish`, which answers with everything heard (Voice Control). */
     guestListen(id: string, action: 'listen' | 'command' | 'finish' | 'mute' | 'end'): void
     onGuestHeard(listener: (event: { id: string; text?: string; ready?: boolean }) => void): () => void
-    models(): Promise<WakeModelsState>
+    /** `installedOnly`: what's on this computer, without reading Vosk's list. */
+    models(installedOnly?: boolean): Promise<WakeModelsState>
     /** WakeModelsState's `copy`, without reading Vosk's list: asked when Conduit opens, to delete the copies an earlier version left. */
     modelCopy(): Promise<string | null>
     download(lang: string, callId?: string): Promise<'installed' | 'failed' | 'busy'>
@@ -695,6 +696,8 @@ export interface ConduitApi {
   toMainWindow?(action: 'new-window' | 'settings'): void
   /** A call runs in this page (its own chat's or a docked chat's), so the Live Call shortcuts come here. */
   setCalling?(calling: boolean): void
+  /** A guest call in this page has the microphone (true) or ended. Its own report: the Live Call shortcuts don't go to it. */
+  setGuestCalling?(calling: boolean): void
   /** What the dashboard windows add to the app badge the main window draws (their own Hermes' waits). */
   onWindowsBadge?(listener: (count: number) => void): () => void
   /**
@@ -1000,6 +1003,7 @@ export const IPC = {
   openDashboardWindow: 'conduit:open-dashboard-window',
   toMainWindow: 'conduit:to-main-window',
   pageCalling: 'conduit:page-calling',
+  guestCalling: 'conduit:guest-calling',
   windowsBadge: 'conduit:windows-badge',
   closeChatWindows: 'conduit:close-chat-windows',
   chatWindows: 'conduit:chat-windows',

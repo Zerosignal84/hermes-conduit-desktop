@@ -127,7 +127,7 @@ const api: ConduitApi = {
   wake: {
     guestListen: (id, action) => ipcRenderer.send(IPC.guestListen, id, action),
     onGuestHeard: listener => listen(IPC.guestHeard, listener),
-    models: () => ipcRenderer.invoke(IPC.wakeModels),
+    models: installedOnly => ipcRenderer.invoke(IPC.wakeModels, installedOnly),
     download: (lang, callId) => ipcRenderer.invoke(IPC.wakeDownload, lang, callId),
     cancelDownload: callId => ipcRenderer.send(IPC.wakeCancel, callId),
     remove: () => ipcRenderer.invoke(IPC.wakeRemove),
@@ -328,6 +328,7 @@ const api: ConduitApi = {
   openDashboardWindow: url => ipcRenderer.invoke(IPC.openDashboardWindow, url),
   toMainWindow: action => ipcRenderer.send(IPC.toMainWindow, action),
   setCalling: calling => ipcRenderer.send(IPC.pageCalling, calling),
+  setGuestCalling: calling => ipcRenderer.send(IPC.guestCalling, calling),
   onWindowsBadge: listener => listen<number>(IPC.windowsBadge, listener),
   pageWatched: () => ipcRenderer.invoke(IPC.pageWatched),
   computerInUse: () => ipcRenderer.invoke(IPC.computerInUse),

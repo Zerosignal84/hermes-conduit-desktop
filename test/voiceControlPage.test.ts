@@ -11,10 +11,13 @@ vi.mock('../src/renderer/src/state/voiceSay', () => said)
 
 let root: Root
 let box: HTMLElement
-let press: (now: { calling: boolean; reader: boolean; key: string | null }) => void
+let press: (now: { calling: boolean; reader: boolean }) => void
 let answer: (status: unknown) => void
+let hear: (event: { id: string; text?: string; ready?: boolean }) => void
+let listening = { id: '', action: '' }
+const models = vi.fn(async (_installedOnly?: boolean) => ({ installed: { lang: 'de', name: 'm', label: 'Deutsch' } }))
 const host = { ready: vi.fn(), needs: vi.fn(async (n: { asking: boolean }) => ({ yes: n.asking ? 'Ctrl+Shift+Return' : null, escape: true })), scroll: vi.fn(), stopScroll: vi.fn(), send: vi.fn(async () => true) }
-const pressed = (more = {}) => act(async () => press({ calling: false, reader: false, key: 'Ctrl+Shift+Space', ...more }))
+const pressed = (more = {}) => act(async () => press({ calling: false, reader: false, ...more }))
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -24,7 +27,7 @@ beforeEach(async () => {
     platform: 'win32',
     onStatus: () => () => undefined,
     status: () => new Promise(resolve => (answer = resolve)),
-    wake: { onModels: () => () => undefined, models: async () => ({}) },
+    wake: { models, modelCopy: async () => 'model', guestListen: (id: string, action: string) => (listening = { id, action }), onGuestHeard: (l: typeof hear) => ((hear = l), () => undefined) },
     voiceControl: { ...host, onPress: (l: typeof press) => ((press = l), () => undefined), onCancel: () => () => undefined, onYes: () => () => undefined }
   }
   box = document.createElement('div')
@@ -76,4 +79,18 @@ it('says results aloud for a screen reader, and leaves them to the page otherwis
   await pressed({ reader: false })
   expect(said.sayAloud).not.toHaveBeenCalled()
   expect(box.querySelector('[role="status"]')!.getAttribute('aria-live')).toBe('polite')
+})
+
+it('knows the offline model’s language when speech was switched to it after the window opened', async () => {
+  await act(async () => answer({ phase: 'open', url: 'https://a' }))
+  host.scroll.mockResolvedValue({ ok: true, message: '' })
+  localStorage.setItem('conduit.voiceControl.speech', 'local')
+  await pressed()
+  await act(async () => hear({ id: listening.id, ready: true }))
+  await pressed()
+  expect(listening.action).toBe('finish')
+  await act(async () => hear({ id: listening.id, text: 'nach unten scrollen' }))
+  expect(host.scroll).toHaveBeenCalledWith('scroll down')
+  // Without reading Vosk's list: nothing here needs the network.
+  expect(models.mock.calls).toEqual([[true], [true]])
 })

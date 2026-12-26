@@ -84,6 +84,8 @@ export function VoiceControl() {
         now.current.calling = pressed.calling
         setReader(pressed.reader)
         hushVoice()
+        // Read at each press: the speech choice and the model can change in Settings while this window lives.
+        if (voiceSpeech() === 'local') void wake.models(true).then(state => (spoken.current = state.installed?.lang ?? null), () => undefined)
         control.press()
       }),
       host.onCancel(() => {
@@ -93,10 +95,8 @@ export function VoiceControl() {
       host.onYes(() => {
         hushVoice()
         control.yes()
-      }),
-      wake.onModels(state => (spoken.current = state.installed?.lang ?? null))
+      })
     ]
-    if (voiceSpeech() === 'local') void wake.models().then(state => (spoken.current = state.installed?.lang ?? null), () => undefined)
     return () => {
       offs.forEach(off => off())
       hushVoice()

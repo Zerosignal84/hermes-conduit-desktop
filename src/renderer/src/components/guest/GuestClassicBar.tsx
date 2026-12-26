@@ -6,6 +6,7 @@ import { spokenText } from '../../state/voice'
 import { isClassicEndCommand } from '../../state/classicVoice'
 import { modelLangFor } from '../../state/wakeSettings'
 import { localVoices, voiceFor } from '../../state/localVoice'
+import { useGuestCalling } from '../../state/guestCalling'
 
 interface Props {
   owner: string
@@ -131,6 +132,7 @@ export function GuestClassicBar({ owner, bot, turns, send, stop, close }: Props)
   // The sealed lane rechecks each queued turn. Also stop an idle mic or long
   // playback if access is withdrawn while there are no new turns to check.
   const active = !['ready', 'failed', 'download', 'downloading', 'busy'].includes(phase)
+  useGuestCalling(active)
   useEffect(() => {
     if (!active) return
     let checking = false

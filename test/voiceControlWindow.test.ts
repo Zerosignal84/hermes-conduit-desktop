@@ -33,6 +33,7 @@ const env = vi.hoisted(() => {
 })
 vi.mock('electron', () => ({
   app: { accessibilitySupportEnabled: true },
+  nativeTheme: { shouldUseDarkColors: true },
   BrowserWindow: env.FakeWindow,
   globalShortcut: {
     isRegistered: (keys: string) => env.held.has(keys),
@@ -115,6 +116,38 @@ describe('Voice Control’s window', () => {
     env.power.get('lock-screen')
     voice.cancel()
     expect(d.stopScroll).toHaveBeenCalled()
+  })
+
+  const input = (key: string, more = {}) => ({ type: 'keyDown', key, code: key, control: false, alt: false, shift: false, meta: false, isAutoRepeat: false, ...more })
+
+  it('answers Escape and the yes key from Conduit’s own windows, where the system passes on no global key', () => {
+    const { voice, window, page, d } = open()
+    voice.pageReady(page)
+    const enter = input('Enter', { control: true, shift: true })
+    expect(voice.handleLocal(input('Escape'))).toBe(false)
+    voice.needs(page, { height: 90, busy: true, asking: false })
+    expect(voice.handleLocal(enter)).toBe(false)
+    voice.needs(page, { height: 90, busy: true, asking: true })
+    expect(voice.handleLocal(input('Enter'))).toBe(false)
+    expect(voice.handleLocal(enter)).toBe(true)
+    expect(window.sent.at(-1)![0]).toBe('conduit:voice-control-yes')
+    expect(voice.handleLocal(input('Escape'))).toBe(true)
+    expect(window.sent.at(-1)![0]).toBe('conduit:voice-control-cancel')
+    expect(d.stopScroll).toHaveBeenCalled()
+  })
+
+  it('stays out of a bot’s screenshot, even when it would come up during one', () => {
+    const { voice, window, page } = open()
+    expect(voice.stepAside(true)).toBe(false)
+    voice.needs(page, { height: 90, busy: true, asking: true })
+    expect(window.visible).toBe(false)
+    voice.stepAside(false)
+    expect(window.visible).toBe(true)
+    expect(voice.stepAside(true)).toBe(true)
+    expect(window.visible).toBe(false)
+    voice.needs(page, { height: 0, busy: false, asking: false })
+    voice.stepAside(false)
+    expect(window.visible).toBe(false)
   })
 
   it('answers no other page', async () => {

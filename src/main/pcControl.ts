@@ -738,6 +738,9 @@ function showBar(botName: string, host: string, chat: string) {
 /** Whole-screen captures in flight, and the bar the first of them hid. */
 let capturing = 0
 let hiddenForCaptures: BrowserWindow | null = null
+/** Voice Control's strip, which shows the user's own words: out of the capture (true) and back; answers whether it was up. */
+let stripAside: (aside: boolean) => boolean = () => false
+export const onScreenCapture = (stepAside: typeof stripAside) => (stripAside = stepAside)
 
 /**
  * Hides the bar for a whole-screen capture. Linux can't keep it out of one (Electron's
@@ -752,13 +755,15 @@ export function barOutOfCapture<T>(capture: () => Promise<T>): Promise<T> {
     shown.hide()
     hiddenForCaptures = shown
   }
+  const stripUp = capturing === 0 && stripAside(true)
   capturing++
   // A moment for the screen to be drawn without it before the capture reads it.
-  return new Promise<void>(resolve => setTimeout(resolve, hiddenForCaptures ? 100 : 0))
+  return new Promise<void>(resolve => setTimeout(resolve, hiddenForCaptures || stripUp ? 100 : 0))
     .then(capture)
     .finally(() => {
       capturing--
       if (capturing) return
+      stripAside(false)
       // The bar may have gone for good meanwhile (Stop, the timer): then nothing comes back.
       const back = hiddenForCaptures
       hiddenForCaptures = null

@@ -60,8 +60,8 @@ export function registerWake(): { isListener: (window: BrowserWindow) => boolean
     send(IPC.wakeListener, value)
   }
 
-  ipcMain.handle(IPC.wakeModels, async () => {
-    if (!choices) {
+  ipcMain.handle(IPC.wakeModels, async (_event, installedOnly?: unknown) => {
+    if (!choices && installedOnly !== true) {
       try {
         choices = await models.catalog()
         error = undefined

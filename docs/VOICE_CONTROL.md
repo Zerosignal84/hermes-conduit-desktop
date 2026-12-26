@@ -23,7 +23,8 @@ The commands work in each of Conduit's languages (`src/shared/voiceCommands.ts`)
 - **The keyboard stays in your app.** The strip and the answer in Quick Ask never take it.
 - **Scrolling other apps** uses Control from Hermes' driver, so that has to be on. No bot needs
   to be allowed. It waits while a bot is using the computer.
-- **During a Conduit call** Voice Control doesn't start: the call has the microphone.
+- **During a Conduit call**, guest calls included, Voice Control doesn't start, and a call that starts
+  ends what it was doing: the call has the microphone.
 
 ## Speech
 

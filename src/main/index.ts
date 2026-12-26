@@ -87,6 +87,7 @@ import { createCloudFileStorage } from './cloudStore'
 import { HermesCloud, type CloudStatus } from './hermesCloud'
 import { QuickAsk } from './quickAsk'
 import { VoiceControl } from './voiceControl'
+import { PagesInCall } from './pagesInCall'
 import { frontWindow as windowInFront } from './pcExecutor'
 import { PetWindows, petPlacesPath } from './petWindows'
 import { GlobalHotkey } from './hotkey'
@@ -118,7 +119,7 @@ import { launchedAtLogin, loginItemState, openStartupSettings, setLoginItem } fr
 import { answerDeviceRequest, deviceAuthority, initThisComputer, pluginPhoneAsks, setThisComputer, stopThisComputer, stopThisComputerScreen, thisComputerDeclaration, thisComputerState } from './thisComputer'
 import { driverPath, stopDriver } from './pcDriver'
 import { realDescriptorHost, runDeviceExec } from './thisComputerExec'
-import { askPc, closePcAsk, deletePcDriver, initPcControl, installPcDriver, pcControlState, resumePcDriverInstall, runPcRequest, runTalkClick, runVoiceScroll, setPcControl, showScreenBar, endScreenBar, stopControl, stopVoiceScroll } from './pcControl'
+import { askPc, closePcAsk, deletePcDriver, initPcControl, installPcDriver, onScreenCapture, pcControlState, resumePcDriverInstall, runPcRequest, runTalkClick, runVoiceScroll, setPcControl, showScreenBar, endScreenBar, stopControl, stopVoiceScroll } from './pcControl'
 import {
   appIconChoice,
   askHostAtLaunch,
@@ -343,6 +344,7 @@ const hotkeys: Record<HotkeyName, GlobalHotkey> = {
   liveCallHere: new GlobalHotkey(() => sendToFront('live-call-here')),
   voiceControl: new GlobalHotkey(() => voiceControl.press(), !isMac)
 }
+const guestCalls = new PagesInCall(() => voiceControl.cancel())
 const voiceControl = new VoiceControl({
   preload: join(__dirname, '../preload/index.js'),
   load: window => {
@@ -350,7 +352,7 @@ const voiceControl = new VoiceControl({
     if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(`${process.env.ELECTRON_RENDERER_URL}#voice`)
     else void window.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'voice' })
   },
-  calling: () => windowCallRunning || callingPages.size > 0,
+  calling: () => windowCallRunning || callingPages.size > 0 || guestCalls.any,
   key: () => hotkeys.voiceControl.accelerator,
   scroll: (text, window) => runVoiceScroll(text, window, windowInFront(process.pid, BrowserWindow.getFocusedWindow()?.getTitle() ?? null)),
   stopScroll: () => stopVoiceScroll(),
@@ -1395,8 +1397,11 @@ function registerIpc(): void {
     }
     if (callingPages.has(id)) return
     callingPages.add(id)
+    // The call has the microphone now.
+    voiceControl.cancel()
     event.sender.once('destroyed', () => callingPages.delete(id))
   })
+  ipcMain.on(IPC.guestCalling, (event, calling: unknown) => guestCalls.note(event.sender, calling === true))
   // New Window and Settings from a dashboard window are the main window's: it comes forward and does them there.
   ipcMain.on(IPC.toMainWindow, (_event, action: unknown) => {
     if (action !== 'new-window' && action !== 'settings') return
@@ -1552,8 +1557,8 @@ function registerIpc(): void {
   ipcMain.on(IPC.setTheme, (_event, choice: ThemeChoice) => {
     chooseTheme(choice)
     for (const window of BrowserWindow.getAllWindows()) {
-      // Voice Control's strip keeps its see-through one.
-      if (!window.isDestroyed() && !voiceControl.owns(window)) window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b0d12' : '#f5f5f7')
+      // Voice Control's strip keeps its see-through one, where it has one.
+      if (!window.isDestroyed() && (process.platform === 'linux' || !voiceControl.owns(window))) window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b0d12' : '#f5f5f7')
     }
   })
   ipcMain.handle(IPC.appLock, async () => ({ kind: await lockKind(), on: lockOnLaunch() }))
@@ -1591,6 +1596,7 @@ function registerIpc(): void {
   })
   // Stop stays open to every window: stopping is always safe.
   ipcMain.on(IPC.pcControlStop, () => stopControl())
+  onScreenCapture(aside => voiceControl.stepAside(aside))
   resumePcDriverInstall()
   initThisComputer({
     host: () => realDescriptorHost(app.getVersion(), driverPath()),
@@ -1934,6 +1940,7 @@ function registerIpc(): void {
         windowCallIn.once('destroyed', windowCallGone)
         windowCallIn.on('did-start-navigation', reloaded)
       }
+      voiceControl.cancel()
       tellWindowCall(true)
     } else if (windowCallIn === event.sender) windowCallGone()
   })
@@ -2728,6 +2735,7 @@ if (!app.requestSingleInstanceLock()) {
       // through the same debounce as a global registration that does work (hotkey.ts).
       contents.on('before-input-event', (event, input) => {
         if (recordingIn) return
+        if (voiceControl.handleLocal(input)) return event.preventDefault()
         for (const name of HOTKEY_NAMES) {
           if (hotkeys[name].handleLocal(input)) {
             event.preventDefault()
