@@ -1,8 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keptManagedWorkWritable } from '../src/main/keptHosts'
-import { askManagedWork, useManagedWork } from '../src/renderer/src/state/managedWork'
+import { askManagedWork, MANAGED_WORK_CAPABILITY, useManagedWork } from '../src/renderer/src/state/managedWork'
 import { renderHook, settle } from './hookHarness'
+
+// Held in a variable, so the tests' typecheck (no JSX) leaves the component alone.
+const component = '../src/renderer/src/components/LivePages'
+type Served = { own: boolean | null; far: readonly string[] }
+const { usePluginServed } = (await import(/* @vite-ignore */ component)) as {
+  usePluginServed: (connected: boolean, host: string, kept: readonly { url: string; state: 'live' }[], capability: string) => Served
+}
 
 // Asked once while the app runs, so each test has a Hermes of its own.
 const HOME = 'https://home.example'
@@ -72,6 +79,26 @@ describe('turning the new way of working on for each Hermes', () => {
     await reconnect()
     await reconnect()
     expect(asked).toEqual([LAB, LAB])
+  })
+
+  // Through the app's own capability read, as App.tsx wires it.
+  it.each([
+    ['the shown one is older', ['workstreams'], ['workstreams', 'managed-work'], ['far']],
+    ['the other combined one is older', ['workstreams', 'managed-work'], ['workstreams'], ['own']],
+    ['both are older', ['workstreams'], [], []]
+  ])('leaves a Hermes whose plugin is too old alone: %s', async (name, own, far, expected) => {
+    const hosts = { own: `https://own.example/${name}`, far: `https://far.example/${name}` }
+    const conduit = (window as unknown as { conduit: Record<string, (...args: unknown[]) => Promise<unknown>> }).conduit
+    const { httpOutcome, keptHttp } = conduit
+    const status = (capabilities: string[]) => ({ ok: true, result: { ok: true, version: '0.340.0', capabilities } })
+    conduit.httpOutcome = async (method, ...rest) => (method === 'GET' ? status(own) : httpOutcome(method, ...rest))
+    conduit.keptHttp = async (host, path, method = 'GET', ...rest) => (method === 'GET' ? status(far) : keptHttp(host, path, method, ...rest))
+    const kept = [{ url: hosts.far, state: 'live' as const }]
+    const hook = renderHook(() => useManagedWork(true, hosts.own, usePluginServed(true, hosts.own, kept, MANAGED_WORK_CAPABILITY)), {})
+    unmount = hook.unmount
+    await settle()
+    await settle()
+    expect(asked).toEqual(expected.map(which => hosts[which as 'own' | 'far']))
   })
 
   it('a failed request is one to ask again', async () => {
