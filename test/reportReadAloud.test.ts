@@ -35,7 +35,7 @@ vi.mock('../src/renderer/src/gateway', async original => ({
 // A variable path keeps the node typecheck off the components' JSX.
 const load = async <T>(path: string) => (await import(/* @vite-ignore */ `../src/renderer/src/${path}`)) as T
 const { FeedReportSheet } = await load<{ FeedReportSheet: ComponentType<{ store: FeedStore; reportId: string; onAsk: () => void; onClose: () => void }> }>('components/Feeds')
-const { ReportVoice } = await load<{ ReportVoice: { Provider: ComponentType<{ value?: string }> } }>('components/ReportReadButton')
+const { ReportVoice } = await load<{ ReportVoice: { Provider: ComponentType<{ value?: string | null }> } }>('components/ReportReadButton')
 const { CronReportCard } = await load<{ CronReportCard: ComponentType<{ rowKey: string; job: string; report: string; acted?: boolean }> }>('components/Transcript')
 const { PictureProfile } = await load<{ PictureProfile: { Provider: ComponentType<{ value?: string }> } }>('components/Picture')
 const { stopReading } = await load<{ stopReading: () => void }>('state/readAloud')
@@ -100,6 +100,33 @@ describe('Read Aloud on reports', () => {
     unmount()
     const empty = await draw(createElement(CronReportCard, { rowKey: 'b', job: 'News', report: '' }))
     expect(empty.button('Read Aloud')).toBeNull()
+  })
+
+  it('stops an Inbox report when its page closes, which takes the Stop with it', async () => {
+    const pause = vi.fn()
+    vi.stubGlobal('Audio', class {
+      play = async () => {}
+      pause = pause
+    })
+    // In another dashboard's Pulse frame no profile is in use: the report's own reads it.
+    const page = await draw(createElement(FeedReportSheet, { store: { host: null, profile: 'other' }, reportId: REPORT.id, onAsk: () => {}, onClose: () => {} }))
+    await page.click('Read Aloud')
+    expect(said[0]!.path).toBe('/api/audio/speak?profile=other')
+    expect(pause).not.toHaveBeenCalled()
+    unmount()
+    unmount = () => {}
+    expect(pause).toHaveBeenCalledOnce()
+  })
+
+  it('keeps Stop on a report folded to one line while it is read', async () => {
+    const card = await draw(createElement(CronReportCard, { rowKey: 'a', job: 'News', report: 'Rain.', acted: true }))
+    const fold = () => act(() => card.box.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    fold()
+    await card.click('Read Aloud')
+    fold()
+    await card.click('Stop reading aloud')
+    expect(card.button('Stop reading aloud')).toBeNull()
+    expect(card.button('Read Aloud')).toBeNull()
   })
 
   it('says why a report could not be read', async () => {

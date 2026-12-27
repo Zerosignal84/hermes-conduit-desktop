@@ -1091,6 +1091,8 @@ export function CronReportCard({ rowKey, job, report, acted, at }: { rowKey: str
         <strong>{job}</strong>
         {oneLine ? <span className="meta">{meta}</span> : null}
         <span className="spacer" />
+        {/* Folded while it's read, it keeps its Stop. */}
+        {oneLine && read.reading ? <ReportReadButton read={read} /> : null}
         {report ? (
           <button className="link" aria-expanded={open} onClick={() => setTapped(!open)}>
             {open ? t('Show less') : t('Show all')}

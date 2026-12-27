@@ -38,6 +38,11 @@ export function stopReading() {
   tell()
 }
 
+/** Stops the reading of `key` if it's the one playing, for a page that takes its Stop away with it. */
+export function stopReadingOf(key: string) {
+  if (playing?.key === key) stopReading()
+}
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 /** A data URL's size and kind, for the trace: never its audio. */
 function clipSize(url: string): string {
