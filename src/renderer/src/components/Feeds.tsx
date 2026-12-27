@@ -61,7 +61,7 @@ import {
 } from '../state/feeds'
 import { hostName } from '../state/hostNames'
 import { relativeTime } from '../state/pulseLook'
-import { reportSpoken, useReadAloud } from '../state/readAloud'
+import { reportSpoken, stopReadingOf, useReadAloud } from '../state/readAloud'
 import { farProfiles } from './LivePages'
 import { Icon } from './icons'
 import { Markdown } from './Markdown'
@@ -584,7 +584,11 @@ function FeedReportView({ row, now, onBack, onAsk, onRead }: { row: ReportRow; n
   const intro = t('About this report from my {name} feed:', { name: report.feedName })
   const body = shownBody(report)
   // A script's words, not a bot's: in the voice of the profile in use, whichever store or dashboard keeps the report.
-  const read = useReadAloud(`feed:${row.key}`, () => reportSpoken(report.title, body), useContext(ReportVoice))
+  const voice = useContext(ReportVoice)
+  const key = `feed:${row.key}`
+  const read = useReadAloud(key, () => reportSpoken(report.title, body), voice === null ? row.store.profile : voice)
+  // The list it goes back to has no Stop.
+  useEffect(() => () => stopReadingOf(key), [key])
   const plain = [report.title, filedBy(report), body.trim(), ...report.links.map(link => link.url)].filter(Boolean).join('\n\n')
   return (
     <section className="feed-report">

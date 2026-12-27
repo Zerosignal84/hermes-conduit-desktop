@@ -44,7 +44,7 @@ import { LivePageCard } from './LivePages'
 import { placeBoards, sameBoards, withCurrentLiveCards, type PlacedBoard } from '../state/boards'
 import { DEFAULT_DISPLAY, opensThought, type ChatDisplay, type ThinkingOpen } from '../state/display'
 import { liveDoing, orbForDoing, orbForTool, toolItemTitle } from '../state/liveDoing'
-import { reportSpoken, useReadAloud } from '../state/readAloud'
+import { reportSpoken, stopReadingOf, useReadAloud } from '../state/readAloud'
 import { ReadProblem, ReportReadButton } from './ReportReadButton'
 import { VOICE_FILE_PREFIX, parseVoiceMessage } from '../state/voice'
 import { liveLine, useLiveActivity } from '../state/liveLine'
@@ -1083,6 +1083,10 @@ export function CronReportCard({ rowKey, job, report, acted, at }: { rowKey: str
   const oneLine = acted && !open
   // In the chat's own voice, a bot's in its Bot Chat, as the replies around it are read.
   const read = useReadAloud(rowKey, () => reportSpoken(job, cronReportWords(report)), useContext(PictureProfile))
+  // The one line has no Stop.
+  useEffect(() => {
+    if (oneLine) stopReadingOf(rowKey)
+  }, [oneLine, rowKey])
   const meta = `${t('Scheduled job report')}${at ? ` · ${clock(at)}` : ''}`
   return (
     <div className={oneLine ? 'cron-report one-line' : 'cron-report'} data-key={rowKey}>

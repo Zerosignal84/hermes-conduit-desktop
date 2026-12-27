@@ -4340,7 +4340,8 @@ html[data-window='quick'] body {
   margin-bottom: -10px;
 }
 
-.message-action.active {
+.message-action.active,
+.feed-reports-head .round.active {
   color: var(--accent);
 }
 
