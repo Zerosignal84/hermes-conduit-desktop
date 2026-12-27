@@ -118,15 +118,16 @@ describe('Read Aloud on reports', () => {
     expect(pause).toHaveBeenCalledOnce()
   })
 
-  it('keeps Stop on a report folded to one line while it is read', async () => {
+  it('stops a report folded to one line, which has no Stop', async () => {
     const card = await draw(createElement(CronReportCard, { rowKey: 'a', job: 'News', report: 'Rain.', acted: true }))
     const fold = () => act(() => card.box.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
     fold()
     await card.click('Read Aloud')
+    expect(card.button('Stop reading aloud')).not.toBeNull()
     fold()
-    await card.click('Stop reading aloud')
+    fold()
     expect(card.button('Stop reading aloud')).toBeNull()
-    expect(card.button('Read Aloud')).toBeNull()
+    expect(card.button('Read Aloud')).not.toBeNull()
   })
 
   it('says why a report could not be read', async () => {
