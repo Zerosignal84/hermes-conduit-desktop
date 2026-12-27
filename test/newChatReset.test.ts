@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { noteReplacedChat, REPLACED_PATH, REPLACED_WAIT_MS, tellReplacedChat } from '../src/renderer/src/state/newChatReset'
+import { forgetReplacedChat, noteReplacedChat, REPLACED_PATH, REPLACED_WAIT_MS, tellReplacedChat } from '../src/renderer/src/state/newChatReset'
 
 afterEach(() => vi.useRealTimers())
 
@@ -21,6 +21,14 @@ describe('/new tells Hermes which chat was replaced (hermes-conduit issue 5498)'
     expect(http).not.toHaveBeenCalled()
     await tellReplacedChat(http, REPLACED_PATH, 8, 'new')
     expect(http).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing for a question opened another way after a /new that never sent', async () => {
+    const http = vi.fn().mockResolvedValue({})
+    noteReplacedChat(undefined, 'old')
+    forgetReplacedChat(undefined)
+    await tellReplacedChat(http, REPLACED_PATH, undefined, 'new')
+    expect(http).not.toHaveBeenCalled()
   })
 
   it('never holds or fails the first message', async () => {

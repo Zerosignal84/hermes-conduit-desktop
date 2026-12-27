@@ -19,6 +19,11 @@ export function noteReplacedChat(draft: number | undefined, liveId: string | nul
   if (liveId) left.set(draft, liveId)
 }
 
+/** Quick Ask opened a new question another way (its button, Ctrl+N, a voice ask): that one replaces no chat. */
+export function forgetReplacedChat(draft: number | undefined): void {
+  left.delete(draft)
+}
+
 /**
  * The draft's chat was made as `made`: tells the plugin which chat it replaced, once. Never fails, and
  * a plugin without the route (before it had one) changes nothing.

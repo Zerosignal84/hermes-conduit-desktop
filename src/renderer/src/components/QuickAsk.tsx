@@ -3,7 +3,7 @@ import { glyphs, shortcutFor } from '../state/shortcuts'
 import { pressRecord } from '../state/recordKey'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConnectionStatus, QuickAskWords } from '@shared/ipc'
-import { noteReplacedChat } from '../state/newChatReset'
+import { forgetReplacedChat, noteReplacedChat } from '../state/newChatReset'
 import { useChat } from '../state/useChat'
 import { useTranscript } from '../state/transcriptStore'
 import { useTurnSurfaceHost } from '../state/useTurnSurfaceHost'
@@ -82,7 +82,12 @@ export function QuickAsk() {
       </div>
     )
   }
-  return <QuickChat key={`${round}-${status.url}`} status={status} onNew={() => setRound(r => r + 1)} />
+  // Every new question shares one draft key, so a /new before it that never sent isn't this one's.
+  const onNew = () => {
+    forgetReplacedChat(undefined)
+    setRound(r => r + 1)
+  }
+  return <QuickChat key={`${round}-${status.url}`} status={status} onNew={onNew} />
 }
 
 function QuickChat({ status, onNew }: { status: ConnectionStatus; onNew: () => void }) {
@@ -388,8 +393,8 @@ function QuickChat({ status, onNew }: { status: ConnectionStatus; onNew: () => v
           // A command that never ran gives its words back to the field.
           return command(text, commands).then(outcome => {
             if (outcome.kind === 'new') {
-              noteReplacedChat(undefined, chat.liveId)
               onNew()
+              noteReplacedChat(undefined, chat.liveId) // After onNew, which forgets the last one.
             }
             else if (outcome.kind === 'prefill') setQuote(prefillRequest(outcome.text, 'Hermes'))
             // Quick Ask has no Settings: it asks in place, as a chat window does.
