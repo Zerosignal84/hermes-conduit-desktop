@@ -200,3 +200,18 @@ describe('the Projects view right-click menus (desktop#1172)', () => {
     })
   })
 })
+
+it('leaves a Private guest’s chat out of a project, and names the guest who started a Shared one', async () => {
+  const open = async (guestChats: unknown) => {
+    const host = await mount({ guestChats })
+    act(() => [...host.querySelectorAll<HTMLElement>('.project-row')].find(b => b.textContent?.includes('Site'))!.click())
+    await settle()
+    return host
+  }
+  const shared = await open({ hidden: new Set(), starters: new Map([['s1', { bot: 'default', name: 'Mei' }]]) })
+  expect(shared.textContent).toContain('Fix header')
+  expect(shared.textContent).toContain('Mei started this')
+  act(() => root!.unmount())
+  const hidden = await open({ hidden: new Set(['s1']), starters: new Map() })
+  expect(hidden.textContent).not.toContain('Fix header')
+})
