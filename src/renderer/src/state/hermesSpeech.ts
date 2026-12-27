@@ -85,8 +85,14 @@ export function providerName(id: string, kind: SpeechKind): string {
   )
 }
 
-/** The provider Hermes uses when none is set: Local Whisper, and Edge's free voices. */
-export const selectedProvider = (kind: SpeechKind, config: unknown): string => text(valueAt(config, `${kind}.provider`)) || (kind === 'stt' ? 'local' : 'edge')
+/**
+ * The provider set, as Hermes reads it: tts.provider in lower case (XAI is
+ * xai), stt.provider as written. With none, Local Whisper and Edge's free voices.
+ */
+export function selectedProvider(kind: SpeechKind, config: unknown): string {
+  const set = text(valueAt(config, `${kind}.provider`))
+  return kind === 'stt' ? set || 'local' : set.toLowerCase() || 'edge'
+}
 
 /** A toolset row's provider id, as Hermes writes it into the config (the phone's providerID). */
 export function rowProviderId(row: Row, kind: SpeechKind): string | null {

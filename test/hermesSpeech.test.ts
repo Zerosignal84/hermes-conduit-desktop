@@ -53,6 +53,7 @@ describe("Hermes' speech providers", () => {
   it("takes Hermes' defaults when none is set", () => {
     expect(selectedProvider('stt', {})).toBe('local')
     expect(selectedProvider('tts', { tts: { provider: ' ' } })).toBe('edge')
+    expect(selectedProvider('tts', { tts: { provider: ' XAI ' } })).toBe('xai')
   })
 
   it('edits the keys Hermes reads: Nous through OpenAI, ElevenLabs by id', () => {
