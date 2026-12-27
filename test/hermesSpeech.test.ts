@@ -63,6 +63,32 @@ describe("Hermes' speech providers", () => {
     expect(speechFields('local', 'stt')[0]!.suggestions).toContain('large-v3')
   })
 
+  it('offers each built-in voice only the keys Hermes reads: xAI, Mistral and MiniMax by voice_id', () => {
+    const keys = (id: string) => speechFields(id, 'tts').map(f => f.key)
+    expect(keys('xai')).toEqual(['tts.xai.voice_id', 'tts.xai.language'])
+    expect(keys('mistral')).toEqual(['tts.mistral.model', 'tts.mistral.voice_id'])
+    expect(keys('minimax')).toEqual(['tts.minimax.model', 'tts.minimax.voice_id'])
+    for (const id of ['gemini', 'deepinfra', 'kittentts']) expect(keys(id)).toEqual([`tts.${id}.model`, `tts.${id}.voice`])
+    expect(keys('neutts')).toEqual(['tts.neutts.model'])
+    expect(keys('piper')).toEqual(['tts.piper.voice'])
+    expect(speechFields('edge', 'tts')).toMatchObject([{ key: 'tts.edge.voice', suggestions: expect.arrayContaining(['en-US-AriaNeural']) }])
+    // A plugin's provider keeps every field: which it reads is its own matter.
+    expect(keys('acme')).toEqual(['tts.acme.model', 'tts.acme.language', 'tts.acme.voice', 'tts.acme.instruction'])
+  })
+
+  it("saves a command provider's settings where Hermes reads them", () => {
+    const config = {
+      tts: { providers: { kokoro: { type: 'command', command: 'say' }, xai: { command: 'ignored' } }, older: { command: 'say' }, plugin: { voice: 'a' } },
+      stt: { providers: { mine: { command: 'hear' } } }
+    }
+    const keys = (id: string, kind: 'stt' | 'tts') => speechFields(id, kind, config).map(f => f.key)
+    expect(keys('kokoro', 'tts')).toEqual(['tts.providers.kokoro.model', 'tts.providers.kokoro.voice'])
+    expect(keys('older', 'tts')).toEqual(['tts.older.model', 'tts.older.voice'])
+    expect(keys('mine', 'stt')).toEqual(['stt.providers.mine.model', 'stt.providers.mine.language'])
+    expect(keys('xai', 'tts')).toEqual(['tts.xai.voice_id', 'tts.xai.language'])
+    expect(keys('plugin', 'tts')).toContain('tts.plugin.voice')
+  })
+
   it("saves typed values trimmed, a speed as a number, and a blank one taken out so Hermes' default applies", () => {
     const fields = speechFields('openai', 'tts')
     const config = { tts: { provider: 'openai', openai: { voice: 'nova', model: 'gpt-4o-mini-tts' } }, other: 1 }
